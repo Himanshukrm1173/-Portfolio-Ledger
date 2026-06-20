@@ -1,0 +1,61 @@
+import { X } from "lucide-react";
+import { useEffect, type ReactNode } from "react";
+import Button from "./Button";
+
+type ModalProps = {
+  title: string;
+  isOpen: boolean;
+  onClose: () => void;
+  children: ReactNode;
+  maxWidth?: string;
+};
+
+const Modal = ({ title, isOpen, onClose, children, maxWidth = "max-w-md" }: ModalProps) => {
+  useEffect(() => {
+    if (isOpen) {
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = 'unset';
+    }
+
+    return () => {
+      document.body.style.overflow = 'unset';
+    };
+  }, [isOpen]);
+
+  if (!isOpen) {
+    return null;
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-title"
+      onClick={onClose}
+    >
+      <div 
+        className={`w-full ${maxWidth} max-h-[90vh] overflow-y-auto rounded border border-ledger-line bg-ledger-panel p-6 shadow-ledger relative`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mb-5 flex items-start justify-between gap-4">
+          <h2 id="modal-title" className="text-lg font-semibold text-white">
+            {title}
+          </h2>
+          <button
+            type="button"
+            className="text-ledger-muted hover:text-red-400 transition-colors"
+            onClick={onClose}
+            aria-label="Close modal"
+          >
+            <X size={28} aria-hidden="true" />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+};
+
+export default Modal;
