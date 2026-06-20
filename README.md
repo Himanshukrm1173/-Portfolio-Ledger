@@ -15,6 +15,8 @@
 
 Portfolio Ledger is a sophisticated, centralized record-keeping and mathematical utility designed to help families and private investor groups manage and track their distributed household demat accounts during Initial Public Offerings (IPOs) in the Indian stock market. 
 
+It has been developed by https://github.com/SuperGodSpirit and improved by https://github.com/Himanshukrm1173
+
 Instead of messy spreadsheets, Portfolio Ledger provides a secure, role-based dashboard to manage the entire IPO lifecycle: from automated market research and AI-driven forecasting to recording family allotments, calculating household profit/loss, and orchestrating complex internal financial reconciliations.
 
 ***
@@ -50,9 +52,7 @@ A Google Gemini API Key
 
 Installation
 
-Clone the repository:
-git clone https://github.com/supergodspirit/portfolio-ledger.git
-cd portfolio-ledger
+
 
 Install dependencies:
 npm install
