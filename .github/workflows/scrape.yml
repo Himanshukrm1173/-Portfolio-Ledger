@@ -1,0 +1,50 @@
+name: Scrape Market IPOs
+
+on:
+  schedule:
+    # Runs at 04:00 and 16:00 UTC every day
+    - cron: '0 4,16 * * *'
+  workflow_dispatch: # Allows manual trigger from the Actions tab
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+        cache: 'npm'
+        cache-dependency-path: 'package-lock.json'
+        
+    - name: Install root dependencies
+      run: npm ci
+      
+    - name: Install script dependencies
+      working-directory: ./scripts
+      run: npm ci
+      
+    - name: Test scraper parsing
+      run: node --test scripts/scrape-ipos.test.js scripts/sync-ipo-catalog.test.js
+
+    - name: Run Scraper & AI Analysis
+      working-directory: ./scripts
+      env:
+        FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        GEMINI_API_KEY_BACKUP: ${{ secrets.GEMINI_API_KEY_BACKUP }}
+        NODE_OPTIONS: "--max-http-header-size=16384"
+      run: |
+        node scrape-ipos.js
+        npx tsx generate-outlooks.ts
+
+    - name: Refresh application IPO catalog
+      if: ${{ !cancelled() }}
+      working-directory: ./scripts
+      env:
+        FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      run: node sync-ipo-catalog.js

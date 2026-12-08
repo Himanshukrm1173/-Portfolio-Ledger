@@ -1,0 +1,229 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ==========================================
+    // HELPER FUNCTIONS
+    // ==========================================
+    
+    // 1. Is the user authenticated?
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // 2. Fetch the user's document from the users collection
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    // 3. Is the user active?
+    function isActiveProfile(user) {
+      let status = user.get('status', '');
+      return status == 'active' || (status == '' && user.get('active', false) == true);
+    }
+
+    function isActiveUser() {
+      return isAuthenticated() && isActiveProfile(getUserData());
+    }
+
+    // 4. Is the user an owner or manager?
+    function isOwnerOrManager() {
+      let role = getUserData().get('role', '');
+      return role == 'owner' || role == 'manager';
+    }
+
+    // 4b. Is the user strictly the owner?
+    function isOwner() {
+      let role = getUserData().get('role', '');
+      return role == 'owner';
+    }
+
+    // 5. Check if user has explicit access to a specific portfolio
+    function hasPortfolioAccess(portfolioId) {
+      let user = getUserData();
+      return userPortfolios(user).hasAny([portfolioId]);
+    }
+
+    // ==========================================
+    // USERS COLLECTION
+    // ==========================================
+    match /users/{userId} {
+      allow read: if isAuthenticated() && (request.auth.uid == userId || (isActiveUser() && isOwnerOrManager()));
+      allow create: if isAuthenticated() 
+        && request.auth.uid == userId 
+        && request.resource.data.role == 'viewer'
+        && request.resource.data.status == 'pending'
+        && request.resource.data.portfolios is list
+        && request.resource.data.portfolios.size() == 0
+        && !request.resource.data.keys().hasAny([
+          'active', 'portfolioAlpha', 'PortfolioAlpha', 'portfolioBeta', 'PortfolioBeta'
+        ]);
+      function changesUserName() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasAny(['name']);
+      }
+
+      function validUserName() {
+        let name = request.resource.data.get('name', '');
+        return name is string && name.size() <= 80 && name.matches('\\S(.*\\S)?');
+      }
+
+      function isNameOnlyUpdate() {
+        return changesUserName() && validUserName() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'updatedAt']);
+      }
+
+      allow update: if (
+        isAuthenticated() && request.auth.uid == userId && isNameOnlyUpdate() &&
+        (isActiveProfile(resource.data) || resource.data.get('status', '') == 'pending')
+      ) || (isActiveUser() && (!changesUserName() || validUserName()) && (
+        isOwner() ||
+        (isNameOnlyUpdate() && isOwnerOrManager() && resource.data.get('role', '').lower() in ['viewer', 'guest']) ||
+        (isOwnerOrManager() && resource.data.get('role', '').lower() in ['viewer', 'guest'] &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'portfolios', 'updatedAt']) &&
+         request.resource.data.get('status', '') in ['', 'pending', 'active', 'deactivated'] &&
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['portfolios']) ||
+          request.resource.data.portfolios is list)) ||
+        (request.auth.uid == userId &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+           'notificationTokens', 'notifications', 'lastReadNotificationAt'
+         ]))
+      ));
+      allow delete: if isActiveUser() && isOwner();
+
+      match /notificationReads/{notificationId} {
+        allow read: if isActiveUser() && request.auth.uid == userId;
+        allow create, update: if isActiveUser() && request.auth.uid == userId &&
+          request.resource.data.keys().hasOnly(['sentAt']) &&
+          request.resource.data.sentAt is timestamp;
+      }
+    }
+
+    // ==========================================
+    // PORTFOLIOS COLLECTION
+    // ==========================================
+    match /portfolios/{portfolioId} {
+      allow read: if isActiveUser() && (isOwnerOrManager() || hasPortfolioAccess(portfolioId));
+      allow write: if isActiveUser() && isOwnerOrManager();
+      
+      // PSR Versions Subcollection
+      match /psrVersions/{versionId} {
+        allow read: if isActiveUser() && (isOwnerOrManager() || hasPortfolioAccess(portfolioId));
+        allow write: if isActiveUser() && isOwnerOrManager();
+      }
+    }
+
+    // ==========================================
+    // PROFIT SHARING RATIOS
+    // ==========================================
+    match /profit_sharing_ratios/{portfolioId} {
+      allow read: if isActiveUser() && (isOwnerOrManager() || hasPortfolioAccess(portfolioId));
+      allow write: if isActiveUser() && isOwnerOrManager();
+    }
+
+    match /psr_history/{historyId} {
+      allow read: if isActiveUser() && (isOwnerOrManager() || hasPortfolioAccess(resource.data.portfolioId));
+      allow create: if isActiveUser() && isOwnerOrManager();
+      allow update, delete: if false; 
+    }
+
+    // ==========================================
+    // IPOS COLLECTION
+    // ==========================================
+    match /ipos/{ipoId} {
+      allow read: if isActiveUser() && (isOwnerOrManager() || hasPortfolioAccess(resource.data.portfolioId));
+      allow write: if isActiveUser() && isOwnerOrManager();
+    }
+
+    // ==========================================
+    // PERSONAL IPOS COLLECTION
+    // ==========================================
+    match /personal_ipos/{ipoId} {
+      allow read: if isActiveUser() && (isOwnerOrManager() || resource.data.userId == request.auth.uid);
+
+      // The authenticated save function validates writes and records changes in the audit log.
+      allow write: if false;
+    }
+
+    // ==========================================
+    // MARKET IPOS COLLECTION
+    // ==========================================
+    match /market_ipos/{ipoId} {
+      allow read: if isActiveUser();
+      allow write: if false; // Only backend scraper
+    }
+    match /market_ipos_meta/{metaId} {
+      allow read: if isActiveUser();
+      allow write: if false;
+    }
+    
+    // ==========================================
+    // IPO OUTLOOKS & DEEP DIVES
+    // ==========================================
+    match /ipoOutlooks/{outlookId} {
+      allow read: if isActiveUser();
+      allow write: if false; // Only backend scraper/AI logic
+    }
+    match /ipoDeepDives/{deepDiveId} {
+      allow read: if isActiveUser();
+      allow write: if false; 
+    }
+    match /ipoDeepDiveHistory/{historyId} {
+      allow read: if isActiveUser();
+      allow write: if false; 
+    }
+    
+    // ==========================================
+    // AUDIT LOGS COLLECTION
+    // ==========================================
+    match /audit_logs/{logId} {
+      allow read: if isActiveUser() && (
+        isOwnerOrManager() || 
+        hasPortfolioAccess(resource.data.portfolioId) || 
+        (resource.data.entityType == 'system' && resource.data.userUid == request.auth.uid) ||
+        (resource.data.entityType == 'personal_ipo' && (isOwner() || resource.data.userUid == request.auth.uid))
+      );
+      allow create: if (isActiveUser() && (
+        isOwnerOrManager() ||
+        (request.resource.data.entityType == 'system' && request.resource.data.userUid == request.auth.uid) ||
+        (request.resource.data.entityType == 'personal_ipo' && request.resource.data.userUid == request.auth.uid)
+      )) || (isAuthenticated() &&
+        getUserData().get('status', '') == 'pending' &&
+        request.resource.data.eventType == 'terms_accepted' &&
+        request.resource.data.entityType == 'system' &&
+        request.resource.data.entityId == request.auth.uid &&
+        request.resource.data.userUid == request.auth.uid &&
+        !request.resource.data.keys().hasAny(['portfolioId'])
+      );
+      allow update, delete: if false; 
+    }
+
+    // ==========================================
+    // NOTIFICATIONS COLLECTION
+    // ==========================================
+    function userPortfolios(user) {
+      let alpha = user.get('portfolioAlpha', false) == true || user.get('PortfolioAlpha', false) == true;
+      let beta = user.get('portfolioBeta', false) == true || user.get('PortfolioBeta', false) == true;
+      return user.get('portfolios', (alpha ? ['portfolioAlpha'] : []).concat(beta ? ['portfolioBeta'] : []));
+    }
+
+    function notificationRoleTargets() {
+      let role = getUserData().get('role', '').lower();
+      return role == 'owner' ? ['owner', 'Owner', 'OWNER'] :
+        role == 'manager' ? ['manager', 'Manager', 'MANAGER'] :
+        role == 'viewer' ? ['viewer', 'Viewer', 'VIEWER'] : ['guest', 'Guest', 'GUEST'];
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if isActiveUser() && (
+        isOwner() ||
+        (isOwnerOrManager() && resource.data.sentByUid == request.auth.uid) ||
+        resource.data.targetType == 'broadcast' ||
+        (resource.data.targetType == 'users' && request.auth.uid in resource.data.targets) ||
+        (resource.data.targetType == 'role' && resource.data.targets.hasAny(notificationRoleTargets())) ||
+        (resource.data.targetType == 'portfolio' && resource.data.targets.hasAny(userPortfolios(getUserData())))
+      );
+      allow write: if false; // Only written by Netlify Function backend
+    }
+  }
+}
